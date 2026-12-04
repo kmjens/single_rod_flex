@@ -167,7 +167,7 @@ def Analysis_implementation(job, communicator):
         if i > 0:
             # Displacements
             disp_active.append(np.linalg.norm(active_com_unwrapped[i] - active_com_unwrapped[0]))
-            disp_mesh.append(np.linalg.norm(mesh_com_unwrapped[i] - active_com_unwrapped[0]))
+            disp_mesh.append(np.linalg.norm(mesh_com_unwrapped[i] - mesh_com_unwrapped[0]))
     
             # Total distance and MSDs
             vector_active = active_com_unwrapped[i] - active_com_unwrapped[i-1]
@@ -282,8 +282,8 @@ def Analysis_implementation(job, communicator):
 
     plot_COM_velocity(timesteps, active_com_v_norms, mesh_com_v_norms, speed_conv_mm, step_to_sec, job)
 
-    active_v_fft = fft(mesh_com_v_norms)
-    mesh_v_fft = fft(active_com_v_norms)
+    active_v_fft = fft(active_com_v_norms)
+    mesh_v_fft = fft(mesh_com_v_norms)
     fft_active_com_v_data  = extract_FFT_data(active_v_fft, freq)
     fft_mesh_com_v_data = extract_FFT_data(mesh_v_fft, freq)
     plot_COM_velocity_FFT(freq, active_com_v_norms, mesh_com_v_norms, fft_xlim_max, job)
@@ -527,10 +527,10 @@ def Analysis_implementation(job, communicator):
         "mesh_len_ratio_xy": float(ratio_xy),
         "eccentricity":      float(eccen),
         "spherical_volume":  float(V_sphere), #um^3
-        "ellipsoidal_volume": float(V_actual* len_conv_um**3), #um^3
+        "ellipsoidal_volume": float(V_actual), #um^3 (axes already in um)
         "volume_square_difference": float(V_diff_sqr), #um^6
         "spherical_SA":         float(SA_sphere), #um^2
-        "ellipsoidal_volume":   float(SA_actual), #um^3 (?)
+        "ellipsoidal_SA":       float(SA_actual), #um^2
         "SA_square_difference": float(SA_diff_sqr), #um^4
         "sphericity":           float(Phi),
         "pos_correlation_x":    float(Pear_corrs[0]),
@@ -541,11 +541,11 @@ def Analysis_implementation(job, communicator):
         "std_norm_v_dot": float(results['velocity_alignment']['std']),
         "avg_norm_v_dot": float(results['velocity_alignment']['avg']),
         "max_norm_v_dot": float(results['velocity_alignment']['max']),
-        "min_norm_v_dot": float(results['velocity_alignment']['std']),
+        "min_norm_v_dot": float(results['velocity_alignment']['min']),
         "std_norm_v_dot_xy": float(results['velocity_alignment_xy']['std']),
         "avg_norm_v_dot_xy": float(results['velocity_alignment_xy']['avg']),
         "max_norm_v_dot_xy": float(results['velocity_alignment_xy']['max']),
-        "min_norm_v_dot_xy": float(results['velocity_alignment_xy']['std']),
+        "min_norm_v_dot_xy": float(results['velocity_alignment_xy']['min']),
         "std_norm_pos_dot": float(results['position_alignment']['std']),
         "avg_norm_pos_dot": float(results['position_alignment']['avg']),
         "max_norm_pos_dot": float(results['position_alignment']['max']),
@@ -592,7 +592,7 @@ def Analysis_implementation(job, communicator):
         "inner_ori_fft_xy_freq": float(inner_ori_fft_xy_data['max_freq']),
         "inner_pos_fft_max": float(inner_pos_fft_data['max_amp']),
         "inner_pos_fft_freq": float(inner_pos_fft_data['max_freq']),
-        "inner_normpos_fft_max,": float(inner_normpos_fft_data['max_amp']),
+        "inner_normpos_fft_max": float(inner_normpos_fft_data['max_amp']),
         "inner_normpos_fft_freq": float(inner_normpos_fft_data['max_freq']),
         "inner_normpos_fft_xy_max": float(inner_normpos_fft_xy_data['max_amp']),
         "inner_normpos_fft_xy_freq": float(inner_normpos_fft_xy_data['max_freq']),

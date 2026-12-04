@@ -257,16 +257,17 @@ def quaternion_acf(orientations):
     
     return acf
 
-
 def matplotlib_to_plotly(cmap, pl_entries=255):
-    # Get colormap from Matplotlib
-    cmap = matplotlib.cm.get_cmap(cmap, pl_entries)
+    """Convert a matplotlib colormap (object or name) to a plotly colorscale."""
+    if isinstance(cmap, str):
+        cmap = matplotlib.colormaps[cmap]
+    cmap = cmap.resampled(pl_entries)
+
     colorscale = []
-
     for k in range(cmap.N):
-        rgb = cmap(k)[:3]  # Ignore alpha if present
-        colorscale.append([k / (cmap.N - 1), f'rgb({int(rgb[0]*255)}, {int(rgb[1]*255)}, {int(rgb[2]*255)})'])
-
+        rgb = cmap(k)[:3]
+        colorscale.append([k / (cmap.N - 1),
+                           f'rgb({int(rgb[0]*255)}, {int(rgb[1]*255)}, {int(rgb[2]*255)})'])
     return colorscale
     
 def get_unit_sphere():

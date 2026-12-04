@@ -12,7 +12,7 @@ output_file_path = "output_files/"
 [[action]]
 name = "Run"
 launchers =["mpi"]
-products = ['Run.out']
+products = ['Run.gsd']
 resources.walltime.per_submission = "3 days, 12:00:00"
 resources.processes.per_directory = 1
 group.maximum_size=1
@@ -40,7 +40,8 @@ command = "python ../../src/analysis_wFFT.py --action $ACTION_NAME {directories}
 [[action]]
 name = "CollectData"
 launchers =["mpi"]
-products = ['extracted_timestep_data.npz', 'MSD_CRG.csv']
+previous_actions = ["Run"]
+products = ['extracted_timestep_data.npz']
 resources.walltime.per_submission = "01:00:00"
 resources.processes.per_directory = 1
 group.maximum_size=1
