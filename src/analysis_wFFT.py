@@ -633,3 +633,4 @@ if __name__ == '__main__':
     project = signac.get_project()
     jobs = [project.open_job(id=directory) for directory in args.directories]
     globals()[args.action](*jobs)
+

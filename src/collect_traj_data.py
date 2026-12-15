@@ -26,6 +26,29 @@ TIME_CONV   = LEN_CONV * np.sqrt(MASS_CONV / ENERGY_CONV)   # s per sim time uni
 LEN_CONV_UM = LEN_CONV * 1e6  # um per sim length unit
 STEPS_PER_FRAME = 10000       # GSD write period (timesteps per frame)
 
+def GUV_shape_anaysis(mesh_positions, mesh_com):
+    ## TO DO
+
+    # Find highest point in z-direction
+
+    max_z_pos = max(mesh_positions[:,2])
+
+    # Project all mesh particle positions and mesh_com on XY-plane, 
+    mesh_com_xy         = np.array([mesh_com[0], mesh_com[1]])
+    mesh_xy_positions   = np.array([mesh_positions[:,0], mesh_positions[:,1]])
+    
+
+    # find mesh particle farthest from mesh COM(x,y)
+    xy_GUV_frame = max_xy - mesh_com_xy 
+
+    ##TO DO
+
+    mesh_len_ratio_xy_z = mesh_com_xy / max_z_pos 
+    eccentricity = 1 - (max_z_pos * max_z_pos) / (max_xy_pos * max_xy_pos) 
+    
+
+    return mesh_len_ratio_xy_z, eccentricity, sphericity 
+
 def compute_msd_crg(mesh_com, active_com):
     """Mesh-COM MSD and rod-GUV displacement coupling C_RG for every frame lag.
 
@@ -107,8 +130,10 @@ def CollectData_implementation(job, communicator):
         # Mesh particles
         mask = (typeids == 0)
         mesh_positions = unwrapped_positions[mask]
+        mesh_com = np.average(mesh_positions, axis=0)
+        
         all_mesh_positions.append(mesh_positions)
-        mesh_com_positions.append(np.average(mesh_positions, axis=0))
+        mesh_com_positions.append(mesh_com)
 
         mesh_velocities = velocities[mask]
         mesh_com_velocities.append(np.average(mesh_velocities, axis=0))
@@ -129,6 +154,10 @@ def CollectData_implementation(job, communicator):
         mask = (typeids == 2)
         const_positions = unwrapped_positions[mask]
         all_const_positions.append(const_positions)
+        
+
+        ## Shape analysis:
+        mesh_len_ratio_xy_z, eccentricity, sphericity = GUV_shape_anaysis(mesh_positions, mesh_com)
 
     print("Positions taken successfully from GSD.")
 
@@ -163,10 +192,14 @@ def CollectData_implementation(job, communicator):
     lag_frames = np.arange(len(timesteps))
     lag_time = timesteps - timesteps[0]                  # lag in simulation timesteps
     lag_time_exp = lag_time * SP.dt * TIME_CONV          # lag in seconds
- 
+
+    
+    #############################################
     ## Save in one compressed file
     # Sim units: lengths in sim length, velocities in sim length / sim time, time in timesteps.
     # *_exp: lengths in um, velocities in um/s, time in s, MSD in um^2. C_RG is dimensionless.
+    #############################################
+    
     output_file = job.fn('extracted_timestep_data.npz')
 
     np.savez_compressed(
@@ -205,6 +238,9 @@ def CollectData_implementation(job, communicator):
 
         # orientation (unitless quaternions)
         active_orientations=active_orientations,
+        
+        # shape analysis
+
 
         # MSD and C_RG vs lag (index = lag in frames; lag 0 is NaN)
         lag_frames=lag_frames,
@@ -221,6 +257,8 @@ def CollectData_implementation(job, communicator):
         dt=SP.dt,
         steps_per_frame=STEPS_PER_FRAME,
     )
+
+
 
     print(f"Extracted data (timesteps, MSD, C_RG, exp units) saved to: {output_file}")
 
