@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 
 from utility import *
 from matplotlib.lines import Line2D
+from scipy.spatial import ConvexHull
 from scipy.stats import linregress
 
 # Sim -> experimental unit conversions (same values as BuoyancyAndGravity in utility.py)
@@ -26,28 +27,84 @@ TIME_CONV   = LEN_CONV * np.sqrt(MASS_CONV / ENERGY_CONV)   # s per sim time uni
 LEN_CONV_UM = LEN_CONV * 1e6  # um per sim length unit
 STEPS_PER_FRAME = 10000       # GSD write period (timesteps per frame)
 
-def GUV_shape_anaysis(mesh_positions, mesh_com):
-    ## TO DO
+# Keys that angle_analysis.py adds to extracted_timestep_data.npz
+ANGLE_KEYS = ['rod_axis', 'mesh_normals', 'closest_mesh_indices', 'angle_deg',
+              'angle_mu', 'angle_sigma', 'angle_n_neighbors']
 
-    # Find highest point in z-direction
+def GUV_shape_analysis(mesh_positions, mesh_com):
+    """Shape of the GUV mesh in one frame.
 
-    max_z_pos = max(mesh_positions[:,2])
+    mesh_positions : (n_mesh, 3) unwrapped vertex positions
+    mesh_com       : (3,) mean of mesh_positions
 
-    # Project all mesh particle positions and mesh_com on XY-plane, 
-    mesh_com_xy         = np.array([mesh_com[0], mesh_com[1]])
-    mesh_xy_positions   = np.array([mesh_positions[:,0], mesh_positions[:,1]])
-    
+    Returns a dict (sim units):
+      mesh_len_ratio_xy_z : a / c, where
+                              a = distance in the xy-plane from the COM to the farthest vertex
+                              c = half the mesh height, (z_max - z_min) / 2
+                            1 = as wide as tall, > 1 = flattened onto the substrate
+      eccentricity        : sqrt(1 - c^2/a^2); 0 = sphere. NaN if taller than wide (c > a)
+      sphericity          : pi^(1/3) (6V)^(2/3) / A; 1 = sphere, < 1 = deformed.
+                            V and A are from the convex hull of the vertices, so no
+                            ellipsoid is assumed, but inward dents are not seen.
+      hull_volume, hull_area
+      shape_tensor        : (3, 3) gyration tensor S_ij = < dr_i dr_j > over vertices
+      shape_eigvals       : (3,) eigenvalues of S, ascending (l1 <= l2 <= l3)
+      radius_of_gyration  : sqrt(l1 + l2 + l3)
+      asphericity         : l3 - (l1 + l2)/2
+      acylindricity       : l2 - l1
+      shape_anisotropy    : relative shape anisotropy kappa^2; 0 = sphere, 1 = line
+    """
+    pos = np.asarray(mesh_positions, dtype=np.float64)
+    dr = pos - np.asarray(mesh_com, dtype=np.float64)
 
-    # find mesh particle farthest from mesh COM(x,y)
-    xy_GUV_frame = max_xy - mesh_com_xy 
+    # Semi-axes. Height uses z_max - z_min, not z_max alone, because z = 0 is the
+    # starting center of the GUV and not its bottom.
+    a = np.sqrt(np.max(dr[:, 0]**2 + dr[:, 1]**2))
+    c = (pos[:, 2].max() - pos[:, 2].min()) / 2
 
-    ##TO DO
+    mesh_len_ratio_xy_z = a / c
+    eccentricity = np.sqrt(1 - (c / a)**2) if c <= a else np.nan
 
-    mesh_len_ratio_xy_z = mesh_com_xy / max_z_pos 
-    eccentricity = 1 - (max_z_pos * max_z_pos) / (max_xy_pos * max_xy_pos) 
-    
+    # Sphericity
+    hull = ConvexHull(pos)
+    sphericity = np.pi**(1/3) * (6 * hull.volume)**(2/3) / hull.area
 
-    return mesh_len_ratio_xy_z, eccentricity, sphericity 
+    # Shape (gyration) tensor
+    S = dr.T @ dr / len(dr)
+    l1, l2, l3 = np.linalg.eigvalsh(S)
+    Rg2 = l1 + l2 + l3
+    asphericity = l3 - (l1 + l2) / 2
+    acylindricity = l2 - l1
+
+    return {
+        'mesh_len_ratio_xy_z': mesh_len_ratio_xy_z,
+        'eccentricity': eccentricity,
+        'sphericity': sphericity,
+        'hull_volume': hull.volume,
+        'hull_area': hull.area,
+        'shape_tensor': S,
+        'shape_eigvals': np.array([l1, l2, l3]),
+        'radius_of_gyration': np.sqrt(Rg2),
+        'asphericity': asphericity,
+        'acylindricity': acylindricity,
+        'shape_anisotropy': (asphericity**2 + 0.75 * acylindricity**2) / Rg2**2,
+    }
+
+def load_previous_angles(npz_file, mesh_com_positions):
+    """Angle results that angle_analysis.py added to an existing npz file.
+
+    CollectData rewrites that file, which would delete them. They are kept only
+    if the trajectory is unchanged.
+    """
+    if not os.path.exists(npz_file):
+        return {}
+    with np.load(npz_file) as old:
+        if 'angle_deg' not in old.files:
+            return {}
+        if not np.array_equal(old['mesh_com_positions'], mesh_com_positions):
+            print("Trajectory changed: old angle results dropped, re-run AngleAnalysis.")
+            return {}
+        return {k: old[k] for k in ANGLE_KEYS if k in old.files}
 
 def compute_msd_crg(mesh_com, active_com):
     """Mesh-COM MSD and rod-GUV displacement coupling C_RG for every frame lag.
@@ -91,9 +148,12 @@ def CollectData_implementation(job, communicator):
     f = gsd.pygsd.GSDFile(open(job.fn('Run.gsd'), 'rb'))
     traj = gsd.hoomd.HOOMDTrajectory(f)
 
+    if len(traj) == 0:
+        raise RuntimeError(f"Run.gsd has no frames for job {job.id}: it stopped before any were written.")
+
     time_indices = np.arange(len(traj))
 
-    timesteps = time_indices * STEPS_PER_FRAME           # simulation timesteps
+    timesteps = time_indices * STEPS_PER_FRAME           # timesteps since the first saved frame
     time_exp = timesteps * SP.dt * TIME_CONV             # seconds
     L = np.float32(LEN_CONV_UM)                          # um per sim length
     V = np.float32(LEN_CONV_UM / TIME_CONV)              # (um/s) per (sim length / sim time)
@@ -110,7 +170,12 @@ def CollectData_implementation(job, communicator):
     active_orientations  = []
     active_com_velocities = []
 
+    sim_timesteps = []      # HOOMD timestep of each frame (includes equilibration)
+    shape_per_frame = []    # one GUV_shape_analysis dict per frame
+
     for frame in traj:
+
+        sim_timesteps.append(frame.configuration.step)
 
         positions = frame.particles.position
         velocities = frame.particles.velocity
@@ -157,7 +222,7 @@ def CollectData_implementation(job, communicator):
         
 
         ## Shape analysis:
-        mesh_len_ratio_xy_z, eccentricity, sphericity = GUV_shape_anaysis(mesh_positions, mesh_com)
+        shape_per_frame.append(GUV_shape_analysis(mesh_positions, mesh_com))
 
     print("Positions taken successfully from GSD.")
 
@@ -174,6 +239,10 @@ def CollectData_implementation(job, communicator):
     active_com_positions = np.asarray(active_com_positions, dtype=np.float32)
     active_orientations = np.asarray(active_orientations, dtype=np.float32)
     active_com_velocities = np.asarray(active_com_velocities, dtype=np.float32)
+
+    # {name: array with one entry per frame}
+    sim_timesteps = np.asarray(sim_timesteps, dtype=np.int64)
+    shape = {key: np.array([s[key] for s in shape_per_frame]) for key in shape_per_frame[0]}
 
     #############################################
     ## Displacements
@@ -201,11 +270,13 @@ def CollectData_implementation(job, communicator):
     #############################################
     
     output_file = job.fn('extracted_timestep_data.npz')
+    previous_angles = load_previous_angles(output_file, mesh_com_positions)
 
     np.savez_compressed(
         output_file,
         # time
         timesteps=timesteps,
+        sim_timesteps=sim_timesteps,
         time_exp=time_exp,
 
         # per-particle positions
@@ -238,9 +309,6 @@ def CollectData_implementation(job, communicator):
 
         # orientation (unitless quaternions)
         active_orientations=active_orientations,
-        
-        # shape analysis
-
 
         # MSD and C_RG vs lag (index = lag in frames; lag 0 is NaN)
         lag_frames=lag_frames,
@@ -256,11 +324,24 @@ def CollectData_implementation(job, communicator):
         time_conv_s=TIME_CONV,
         dt=SP.dt,
         steps_per_frame=STEPS_PER_FRAME,
+
+        # kept from an earlier AngleAnalysis, if there was one
+        **previous_angles,
     )
 
-
+    # GUV shape per frame, in its own small file (the one above holds every vertex).
+    # Sim units: multiply lengths by len_conv_um, shape_tensor and shape_eigvals by len_conv_um**2.
+    shape_file = job.fn('mesh_shape_data.npz')
+    np.savez_compressed(
+        shape_file,
+        sim_timesteps=sim_timesteps,
+        time_exp=time_exp,
+        len_conv_um=LEN_CONV_UM,
+        **shape,
+    )
 
     print(f"Extracted data (timesteps, MSD, C_RG, exp units) saved to: {output_file}")
+    print(f"GUV shape data saved to: {shape_file}")
 
 def CollectData(*jobs):
     processes_per_directory = os.environ['ACTION_PROCESSES_PER_DIRECTORY']
